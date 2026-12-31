@@ -19,6 +19,8 @@ import (
 const (
 	api         = "https://api.bilibili.com"
 	member      = "https://member.bilibili.com"
+	liveAPI     = "https://api.live.bilibili.com"
+	liveCenter  = "https://link.bilibili.com"
 	mall        = "https://mall.bilibili.com"
 	merchant    = "https://shop.bilibili.com"
 	www         = "https://www.bilibili.com"
@@ -155,11 +157,13 @@ func New(cookie string, opts ...Option) (*Client, error) {
 }
 
 type VideoService struct{ c *Client }
+type LiveService struct{ c *Client }
 type CreatorService struct{ c *Client }
 type ShowcaseService struct{ c *Client }
 type ShopService struct{ c *Client }
 
 func (c *Client) Video() VideoService       { return VideoService{c} }
+func (c *Client) Live() LiveService         { return LiveService{c} }
 func (c *Client) Creator() CreatorService   { return CreatorService{c} }
 func (c *Client) Showcase() ShowcaseService { return ShowcaseService{c} }
 func (c *Client) Shop() ShopService         { return ShopService{c} }
@@ -237,6 +241,8 @@ func (c *Client) headers(base, path string, write, public bool) (http.Header, er
 		s, origin = c.shop, merchant
 	case member:
 		origin = member
+	case liveAPI:
+		origin = liveCenter
 	case mall:
 		origin = "https://cm.bilibili.com"
 	case api:
@@ -257,6 +263,13 @@ func (c *Client) headers(base, path string, write, public bool) (http.Header, er
 	}
 	h.Set("Origin", origin)
 	h.Set("Referer", origin+"/")
+	if base == liveAPI {
+		h.Set("Referer", liveCenter+"/p/center/index")
+	}
+	if base == api && path == "/x/upload/web/image" {
+		h.Set("Origin", "https://live.bilibili.com")
+		h.Set("Referer", "https://live.bilibili.com/")
+	}
 	if s.raw != "" {
 		h.Set("Cookie", s.raw)
 	}

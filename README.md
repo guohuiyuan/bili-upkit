@@ -2,7 +2,7 @@
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
-面向 B 站 UP 主的非官方 Go SDK。Go 1.23+，只用标准库。一个客户端对应一个账号，可供多个 goroutine 共用。用网页版 Cookie 访问创作中心、视频、悬赏带货小店和商家后台，无需申请开发者 Key。实际可用范围取决于账号已开通的功能。
+面向 B 站 UP 主的非官方 Go SDK。Go 1.23+，只用标准库。一个客户端对应一个账号，可供多个 goroutine 共用。用网页版 Cookie 访问创作中心、视频、直播中心、悬赏带货小店和商家后台，无需申请开发者 Key。实际可用范围取决于账号已开通的功能。
 
 ## 安装
 
@@ -84,6 +84,9 @@ func main() {
 | 稿件和互动 | `Archives`、`WalkArchives`、`Archive`、`Performance`、`Retention`、`PlayAnalysis`、`Comments`、`Danmaku`、`Drafts` |
 | 合集和投稿辅助 | `Seasons`、`Section`、`CreateSeason`、`AddEpisodes`、`Categories`、`Templates`、`Topics`、`RecommendTags` |
 | 上传和投稿 | `UploadCover`、`UploadFile`、`Upload`、`Submit`、`Edit` |
+| `c.Live()` 直播间 | `MyRoom`、`Room`、`RoomByUID`、`PreLive`、`Areas`、`Announcement`、`Tags`、`CoverHistory` |
+| 直播间管理 | `SetTitle`、`UploadCover`、`SetCover`、`SetCoverFile`、`SetDescription`、`SetAnnouncement`、`AddTag`、`RemoveTag`、`ChangeArea` |
+| 直播控制 | `Start`、`Stop`、`Stream` |
 | `c.Showcase()` 悬赏带货 | `Account`、`Settings`、`Info`、`Decoration`、`Categories`、`Search`、`Items`、`Cart`、`Candidates`、`PromotedVideos` |
 | 橱窗操作 | `AddToCart`、`RemoveFromCart`、`Publish`、`PublishResult`、`SetPinned`、`Remove` |
 | `c.Shop()` 商家后台 | `Account`、`Info`、`Registration`、`Products`、`Orders`、`Order`、`Commissions`、`AfterSales` |
@@ -103,6 +106,45 @@ err := c.Creator().WalkArchives(ctx, func(item upkit.Audit) error {
 ```
 
 视频支持 BV 号、av 号、十进制 aid 和完整视频链接。`Player` 提供字幕轨道、章节等元数据。`PlayURL(ctx, id, 0, 80)` 使用第一个分 P，返回账号有权访问的播放信息。WBI 签名和缓存由客户端管理。
+
+### 直播间标题与主封面
+
+在项目目录运行以下命令，使用 `.env` 中的 `BILI_COOKIE`。可以只传标题或只传封面。不加 `-apply` 时只检查输入并读取直播间状态，不上传图片。
+
+```sh
+# 只读自检，不打印直播间内容
+go run ./cmd/upkit -live
+# 查看当前标题和审核状态
+go run ./cmd/live
+# 预览本地修改
+go run ./cmd/live -title "周末一起写 Go" -cover "./cover.png"
+# 实际提交标题和封面
+go run ./cmd/live -title "周末一起写 Go" -cover "./cover.png" -apply
+```
+
+标题上限为 30 个 UTF-16 编码单元。封面支持 JPEG 或 PNG，文件最大 20 MiB，单边最多 6000 像素。SDK 按比例缩放并补白至 720×540，不裁剪或改写源文件。标题和封面是两次独立提交，前者成功后不会因后者失败而回滚。若图片提交失败，可先查审核状态，再只传 `-cover`。
+
+以下 Go 示例会实际修改当前账号的直播间。单独设置封面时无需传房间号。
+
+```go
+func updateRoom(ctx context.Context, c *upkit.Client, title, file string) error {
+    live := c.Live()
+    room, err := live.MyRoom(ctx)
+    if err != nil { return err }
+    if err := upkit.ValidateLiveCover(file); err != nil { return err }
+    if err := live.SetTitle(ctx, room.RoomID, title); err != nil { return err }
+    _, err = live.SetCoverFile(ctx, file)
+    return err
+}
+```
+
+- `Room(ctx, roomID)` 和 `RoomByUID(ctx, uid)` 查询公开信息。`MyRoom(ctx)` 使用当前登录账号，尚未开通直播间时可能返回 `ErrNoLiveRoom`。
+- `PreLive(ctx)` 查看开播设置、标题审核 `Audit` 和封面审核 `Cover`。提交成功只表示平台已受理，公开展示内容以审核结果为准。
+- `UploadCover(ctx, file)` 只上传图片。将上传返回的 URL 或 `CoverHistory(ctx)` 中的 URL 传给 `SetCover(ctx, link)` 可复用图片。`SetCoverFile` 上传成功但提交失败时会同时返回 URL 和错误。
+- `SetDescription(ctx, room.RoomID, text)` 更新简介，`SetAnnouncement(ctx, room.RoomID, room.UID, text)` 更新公告。空字符串会清空原内容。
+- `Areas(ctx)` 列出分区，取 `Areas` 子列表中的 ID 作为开播分区或在直播时调用 `ChangeArea(ctx, room.RoomID, areaID)`。
+- `Start(ctx, room.RoomID, areaID)` 和 `Stop(ctx, room.RoomID)` 会实际请求开播和停播。请检查返回的 `Status`、`Warning` 和直播间状态。平台要求身份验证时需在[直播中心](https://link.bilibili.com/p/center/index#/my-room/start-live)完成。SDK 不负责传输音视频。
+- `Stream(ctx)` 单独获取当前账号的 RTMP 地址和推流码。结构体默认隐藏凭据，切勿单独打印 `Address` 或 `Key`。自检和预览均不调用该接口。
 
 ### 小店与选品
 

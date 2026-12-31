@@ -9,8 +9,6 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
-	"mime/multipart"
-	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,36 +38,7 @@ type DeliveryFile struct {
 }
 
 func (s ShopService) uploadPart(ctx context.Context, path string, fields map[string]string, name, contentType string, content []byte, out any) error {
-	h, err := s.c.headers(merchant, path, true, false)
-	if err != nil {
-		return err
-	}
-	var data bytes.Buffer
-	w := multipart.NewWriter(&data)
-	for key, val := range fields {
-		if err = w.WriteField(key, val); err != nil {
-			return err
-		}
-	}
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, strings.NewReplacer("\\", "_", "\"", "_", "\r", "_", "\n", "_").Replace(name)))
-	header.Set("Content-Type", contentType)
-	part, err := w.CreatePart(header)
-	if err != nil {
-		return err
-	}
-	if _, err = part.Write(content); err != nil {
-		return err
-	}
-	if err = w.Close(); err != nil {
-		return err
-	}
-	h.Set("Content-Type", w.FormDataContentType())
-	raw, _, err := s.c.send(ctx, "POST", merchant+path, nil, data.Bytes(), h)
-	if err != nil {
-		return err
-	}
-	return s.c.decode(request{base: merchant, path: path}, raw, out)
+	return s.c.uploadPart(ctx, request{base: merchant, path: path}, fields, name, contentType, content, out)
 }
 
 func fileSizeLabel(n int64) string {

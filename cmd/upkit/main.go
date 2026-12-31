@@ -71,6 +71,7 @@ func main() {
 	filename := flag.String("env", ".env", "Cookie file (BILI_COOKIE takes precedence)")
 	video := flag.String("video", "", "only check public video info, without cookies")
 	virtual := flag.Int64("virtual", 0, "only inspect this merchant virtual item ID")
+	live := flag.Bool("live", false, "only check live room settings without starting a broadcast")
 	flag.Parse()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -104,13 +105,30 @@ func main() {
 		if err != nil {
 			os.Exit(1)
 		}
-		r.creator(c, me.MID)
-		r.commerce(c)
+		if *live {
+			r.live(c, me.MID)
+		} else {
+			r.creator(c, me.MID)
+			r.commerce(c)
+		}
 	}
 	fmt.Printf("total=%d ok=%d empty=%d failed=%d\n", r.ok+r.empty+r.fail, r.ok, r.empty, r.fail)
 	if r.fail > 0 {
 		os.Exit(1)
 	}
+}
+
+func (r *report) live(c *up.Client, uid int64) {
+	ctx, s := r.ctx, c.Live()
+	room, err := s.RoomByUID(ctx, uid)
+	r.check("live.room", room, err)
+	if err == nil {
+		r.test("live.announcement")(s.Announcement(ctx, room.RoomID, uid))
+	}
+	r.test("live.preLive")(s.PreLive(ctx))
+	r.test("live.areas")(s.Areas(ctx))
+	r.test("live.coverHistory")(s.CoverHistory(ctx))
+	r.test("live.tags")(s.Tags(ctx))
 }
 
 func (r *report) creator(c *up.Client, mid int64) {
